@@ -30,6 +30,31 @@
  * intent. A USDC swap from Ethereum goes through MagiDeposit.depositToken with
  * the instructions in its recipient, once the bridge reads them there
  * (EXPLICIT-1); never "deposit first, then swap on Magi" (owner 12-02).
+ *
+ * How far off that is, assessed 2026-12-03 against the bridge source, because
+ * "once the bridge reads them there" reads smaller than it is:
+ *
+ *  - `MagiDeposit.depositToken` ALREADY emits its 1..128-byte `recipient` as a
+ *    free-form depositor-signed string, so no Solidity change is needed (and
+ *    none is wanted: the bridge only accepts Deposit logs from the CREATE2
+ *    address pinned in `constants/deposit_code.go`, so editing it means a
+ *    redeploy and new pinned constants).
+ *  - what is missing is one Go call. `handleContractDeposit`
+ *    (evm-mapping-contract `deposit_contract.go`) treats that string as a bare
+ *    account name and never calls `routeDeposit` — so the MagiDeposit path
+ *    swaps for NEITHER asset today: `deposit(recipient)` does not swap ETH
+ *    either. Only the native calldata path below routes.
+ *  - the 128-byte budget is the real constraint. A Hive/Magi payout fits in 99.
+ *    An Ethereum 0x payout needs 137 with a full `did:pkh:eip155:1:` recipient
+ *    and 120 with a bare `0x`, so it fits only if the bridge normalizes
+ *    `0x...` to a DID itself (`VerifyAddress` rejects a bare one).
+ *
+ * So do NOT widen `fromOptions` to `isEvmBridgeCoin` before that bridge change
+ * ships: `validIdentity("swap_to=...")` is false today, so the instruction
+ * string would be ignored and the USDC would land on Magi under the sender's
+ * own DID with no swap — precisely the outcome ruled out above. lbf owns the
+ * final wire format (12-03: "the exact instruction format for USDC swaps
+ * through MagiDeposit follows once our bridge spec is final").
  */
 import { Coin, Network } from '$lib/sendswap/utils/sendOptions';
 import { hasPositiveMinAmountOut } from '$lib/sendswap/utils/minAmountOut';
